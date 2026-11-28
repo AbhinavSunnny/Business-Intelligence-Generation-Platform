@@ -1,0 +1,31 @@
+
+# =====================================
+# BUSINESS INTELLIGENCE PLATFORM
+# PROJECT DEPENDENCIES
+# Python 3.11
+# =====================================
+
+# Backend Framework
+fastapi[standard]==0.165.0
+
+# Frontend Framework
+streamlit==1.67.0
+
+# OpenAI Integration
+openai==3.60.0
+
+# Data Validation
+pydantic==2.14.4
+
+# Environment Configuration
+python-dotenv==1.2.4
+
+# HTTP Requests
+requests==2.34.2
+httpx==0.29.0
+
+# Data Processing
+pandas==3.1.1
+
+# Automated Testing
+pytest==9.2.0
