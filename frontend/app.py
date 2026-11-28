@@ -18,6 +18,7 @@
 # 11. View Individual Historical Reports
 #
 # Frontend: Streamlit
+# Frontend events and errors: logs/bi_platform.log
 # Backend: FastAPI
 # Database: SQLite
 # AI Model: OpenAI
@@ -29,12 +30,29 @@
 # 1. IMPORT REQUIRED LIBRARIES
 # ============================================================
 
+import logging
+import sys
+from pathlib import Path
+
 import streamlit as st
 import requests
 import pandas as pd
-
 from datetime import datetime
 from xml.sax.saxutils import escape
+
+# Add the project root to Python's import path.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from config.logging_config import (
+    setup_logging,
+    FRONTEND_LOG_FILE
+)
+
+# Configure a separate rotating log file for Streamlit.
+setup_logging(log_file=FRONTEND_LOG_FILE)
+
+logger = logging.getLogger("frontend")
 
 
 # ============================================================
@@ -182,7 +200,24 @@ if "dashboard_visualizations_loaded" not in st.session_state:
 
 
 # ============================================================
-# 5. REUSABLE DASHBOARD STATISTICS FUNCTION
+# 5. FRONTEND LOGGING HELPERS
+# ============================================================
+
+def log_download_event(report_type, report_id=None):
+    """Record a user-requested file download without logging report contents."""
+
+    if report_id is None:
+        logger.info("Download requested: %s", report_type)
+    else:
+        logger.info(
+            "Download requested: %s for analysis ID %s",
+            report_type,
+            report_id
+        )
+
+
+# ============================================================
+# 6. REUSABLE DASHBOARD STATISTICS FUNCTION
 # ============================================================
 
 def load_dashboard_statistics():
@@ -194,6 +229,8 @@ def load_dashboard_statistics():
             True if statistics were retrieved successfully.
             False if the request failed.
     """
+
+    logger.info("Requesting dashboard KPI statistics from FastAPI")
 
     try:
 
@@ -229,17 +266,20 @@ def load_dashboard_statistics():
         st.session_state.dashboard_statistics = statistics
 
         st.session_state.dashboard_stats_loaded = True
+        logger.info("Dashboard KPI statistics loaded successfully")
 
         return True
 
     except requests.exceptions.Timeout:
 
+        logger.exception("Dashboard KPI request timed out")
         st.error(
             "Dashboard request timed out. Please try again."
         )
 
     except requests.exceptions.ConnectionError:
 
+        logger.exception("Dashboard KPI request could not connect to FastAPI")
         st.error(
             "Unable to connect to FastAPI. "
             "Please check whether the backend is running."
@@ -247,6 +287,7 @@ def load_dashboard_statistics():
 
     except requests.exceptions.HTTPError as error:
 
+        logger.exception("Dashboard KPI request returned an HTTP error")
         st.error(f"Backend returned an error: {error}")
 
         try:
@@ -257,12 +298,14 @@ def load_dashboard_statistics():
 
     except ValueError as error:
 
+        logger.exception("Dashboard KPI response was invalid")
         st.error(
             f"Invalid dashboard response: {error}"
         )
 
     except requests.exceptions.RequestException as error:
 
+        logger.exception("Dashboard KPI request failed")
         st.error(f"Dashboard request failed: {error}")
 
     return False
@@ -286,6 +329,8 @@ def load_dashboard_visualizations():
             True if all three datasets were loaded.
             False if any request failed.
     """
+
+    logger.info("Requesting dashboard visualization data from FastAPI")
 
     try:
 
@@ -392,6 +437,10 @@ def load_dashboard_visualizations():
         )
 
         st.session_state.dashboard_visualizations_loaded = True
+        logger.info(
+            "Dashboard visualizations loaded successfully "
+            "(industry distribution, activity trend, recent analyses)"
+        )
 
         return True
 
@@ -402,6 +451,7 @@ def load_dashboard_visualizations():
 
     except requests.exceptions.Timeout:
 
+        logger.exception("Dashboard visualization request timed out")
         st.error(
             "Dashboard visualization request timed out. "
             "Please try again."
@@ -409,6 +459,7 @@ def load_dashboard_visualizations():
 
     except requests.exceptions.ConnectionError:
 
+        logger.exception("Dashboard visualization request could not connect to FastAPI")
         st.error(
             "Unable to connect to FastAPI. "
             "Please check whether the backend is running."
@@ -416,18 +467,21 @@ def load_dashboard_visualizations():
 
     except requests.exceptions.HTTPError as error:
 
+        logger.exception("Dashboard visualization API returned an HTTP error")
         st.error(
             f"Dashboard API returned an error: {error}"
         )
 
     except ValueError as error:
 
+        logger.exception("Dashboard visualization response was invalid")
         st.error(
             f"Invalid dashboard visualization response: {error}"
         )
 
     except requests.exceptions.RequestException as error:
 
+        logger.exception("Dashboard visualization request failed")
         st.error(
             f"Dashboard request failed: {error}"
         )
@@ -720,8 +774,14 @@ with st.sidebar:
     st.caption("Powered by FastAPI and OpenAI")
 
 
+# Log page navigation only when the selected page changes.
+if st.session_state.get("last_logged_page") != page:
+    logger.info("Navigation selected: %s", page)
+    st.session_state.last_logged_page = page
+
+
 # ============================================================
-# 9. DASHBOARD PAGE
+# 10. DASHBOARD PAGE
 # ============================================================
 
 if page == "Dashboard":
@@ -767,6 +827,8 @@ if page == "Dashboard":
         use_container_width=False
     ):
 
+        logger.info("User clicked Refresh Dashboard")
+
         with st.spinner(
             "Refreshing all dashboard data..."
         ):
@@ -777,9 +839,12 @@ if page == "Dashboard":
 
             if statistics_loaded and visualizations_loaded:
 
+                logger.info("Dashboard refresh completed successfully")
                 st.success(
                     "Dashboard refreshed successfully!"
                 )
+            else:
+                logger.warning("Dashboard refresh did not complete successfully")
 
 
     st.divider()
@@ -1143,8 +1208,11 @@ elif page == "Business Analysis":
 
     if analyze_button:
 
+        logger.info("User clicked Analyze Business Problem")
+
         if not business_problem.strip():
 
+            logger.warning("Analysis was not submitted because the business problem was empty")
             st.warning("Please enter a business problem.")
 
         else:
@@ -1153,6 +1221,11 @@ elif page == "Business Analysis":
                 "business_problem": business_problem,
                 "industry": industry
             }
+
+            logger.info(
+                "Submitting business analysis request to FastAPI (industry: %s)",
+                industry
+            )
 
             try:
 
@@ -1189,6 +1262,7 @@ elif page == "Business Analysis":
 
                 st.session_state.dashboard_visualizations_loaded = False
 
+                logger.info("Business analysis generated successfully")
                 st.success(
                     "Business analysis generated successfully!"
                 )
@@ -1200,6 +1274,7 @@ elif page == "Business Analysis":
 
             except requests.exceptions.Timeout:
 
+                logger.exception("Business analysis request timed out")
                 st.error(
                     "The analysis request timed out. "
                     "Please try again."
@@ -1212,6 +1287,7 @@ elif page == "Business Analysis":
 
             except requests.exceptions.ConnectionError:
 
+                logger.exception("Business analysis request could not connect to FastAPI")
                 st.error(
                     "Unable to connect to FastAPI. "
                     "Please check whether the backend is running."
@@ -1224,6 +1300,7 @@ elif page == "Business Analysis":
 
             except requests.exceptions.HTTPError as error:
 
+                logger.exception("Business analysis endpoint returned an HTTP error")
                 st.error(f"Backend returned an error: {error}")
 
                 st.write(
@@ -1246,6 +1323,7 @@ elif page == "Business Analysis":
 
             except ValueError:
 
+                logger.exception("Business analysis endpoint returned an invalid response")
                 st.error(
                     "The backend returned an invalid response format."
                 )
@@ -1257,6 +1335,7 @@ elif page == "Business Analysis":
 
             except requests.exceptions.RequestException as error:
 
+                logger.exception("Business analysis request failed")
                 st.error(f"Request failed: {error}")
 
 
@@ -1309,7 +1388,9 @@ elif page == "Business Analysis":
                 data=current_pdf,
                 file_name="business_analysis_report.pdf",
                 mime="application/pdf",
-                key="download_current_analysis_pdf"
+                key="download_current_analysis_pdf",
+                on_click=log_download_event,
+                args=("Current analysis PDF", None)
             )
 
         except ImportError:
@@ -1326,6 +1407,7 @@ elif page == "Business Analysis":
 
         if st.button("Clear Analysis"):
 
+            logger.info("User clicked Clear Analysis")
             st.session_state.analysis_result = None
 
             st.session_state.business_problem = ""
@@ -1363,6 +1445,8 @@ elif page == "Analysis History":
         "🔄 Load Analysis History",
         type="primary"
     ):
+
+        logger.info("User clicked Load Analysis History")
 
         try:
 
@@ -1407,6 +1491,10 @@ elif page == "Analysis History":
             st.session_state.history_page = 1
             st.session_state.history_filter_signature = None
 
+            logger.info(
+                "Analysis history loaded successfully (%s records)",
+                len(history_data["history"])
+            )
             st.success(
                 "Analysis history retrieved successfully!"
             )
@@ -1418,6 +1506,7 @@ elif page == "Analysis History":
 
         except requests.exceptions.Timeout:
 
+            logger.exception("Analysis history request timed out")
             st.error(
                 "History request timed out. Please try again."
             )
@@ -1429,6 +1518,7 @@ elif page == "Analysis History":
 
         except requests.exceptions.ConnectionError:
 
+            logger.exception("Analysis history request could not connect to FastAPI")
             st.error(
                 "Unable to connect to FastAPI. "
                 "Please check whether the backend is running."
@@ -1441,6 +1531,7 @@ elif page == "Analysis History":
 
         except requests.exceptions.HTTPError as error:
 
+            logger.exception("Analysis history endpoint returned an HTTP error")
             st.error(f"Backend returned an error: {error}")
 
             try:
@@ -1458,6 +1549,7 @@ elif page == "Analysis History":
 
         except ValueError as error:
 
+            logger.exception("Analysis history response was invalid")
             st.error(
                 f"The backend returned an invalid history response: {error}"
             )
@@ -1469,6 +1561,7 @@ elif page == "Analysis History":
 
         except requests.exceptions.RequestException as error:
 
+            logger.exception("Analysis history request failed")
             st.error(f"Request failed: {error}")
 
 
@@ -1587,6 +1680,13 @@ elif page == "Analysis History":
                 st.session_state.history_filter_signature
                 != current_filter_signature
             ):
+                if st.session_state.history_filter_signature is not None:
+                    logger.info(
+                        "Analysis history filters changed (search used: %s, industry: %s)",
+                        bool(search_text.strip()),
+                        industry_filter
+                    )
+
                 st.session_state.history_page = 1
                 st.session_state.history_filter_signature = (
                     current_filter_signature
@@ -1645,6 +1745,7 @@ elif page == "Analysis History":
                     use_container_width=True,
                     key="history_previous_page"
                 ):
+                    logger.info("User moved to previous history page")
                     st.session_state.history_page -= 1
                     st.rerun()
 
@@ -1665,6 +1766,7 @@ elif page == "Analysis History":
                     use_container_width=True,
                     key="history_next_page"
                 ):
+                    logger.info("User moved to next history page")
                     st.session_state.history_page += 1
                     st.rerun()
 
@@ -1719,7 +1821,9 @@ elif page == "Analysis History":
                     data=csv_data,
                     file_name="business_analysis_history.csv",
                     mime="text/csv",
-                    key="download_analysis_history_csv"
+                    key="download_analysis_history_csv",
+                    on_click=log_download_event,
+                    args=("Filtered analysis history CSV", None)
                 )
 
                 st.caption(
@@ -1823,6 +1927,10 @@ elif page == "Analysis History":
                     if record["id"] == selected_id
                 )
 
+                if st.session_state.get("last_logged_history_selection") != selected_id:
+                    logger.info("Historical analysis selected: ID %s", selected_id)
+                    st.session_state.last_logged_history_selection = selected_id
+
 
                 # =================================================
                 # 22. DISPLAY SELECTED HISTORICAL REPORT
@@ -1889,7 +1997,9 @@ elif page == "Analysis History":
                         data=historical_pdf,
                         file_name=f"business_analysis_report_{selected_record['id']}.pdf",
                         mime="application/pdf",
-                        key=f"download_history_pdf_{selected_record['id']}"
+                        key=f"download_history_pdf_{selected_record['id']}",
+                        on_click=log_download_event,
+                        args=("Historical analysis PDF", selected_record["id"])
                     )
 
                 except ImportError:
@@ -1914,6 +2024,10 @@ elif page == "Analysis History":
                     type="secondary"
                 ):
 
+                    logger.info(
+                        "User requested deletion of analysis ID %s",
+                        selected_record["id"]
+                    )
                     st.session_state.pending_delete_id = selected_record["id"]
                     st.rerun()
 
@@ -1955,11 +2069,20 @@ elif page == "Analysis History":
 
                     if cancel_delete:
 
+                        logger.info(
+                            "User cancelled deletion of analysis ID %s",
+                            selected_record["id"]
+                        )
                         st.session_state.pending_delete_id = None
                         st.rerun()
 
 
                     if confirm_delete:
+
+                        logger.info(
+                            "User confirmed deletion of analysis ID %s",
+                            selected_record["id"]
+                        )
 
                         try:
 
@@ -2002,11 +2125,19 @@ elif page == "Analysis History":
                                 "was deleted successfully."
                             )
 
+                            logger.info(
+                                "Analysis ID %s deleted successfully",
+                                selected_record["id"]
+                            )
                             st.rerun()
 
 
                         except requests.exceptions.Timeout:
 
+                            logger.exception(
+                                "Deletion request timed out for analysis ID %s",
+                                selected_record["id"]
+                            )
                             st.error(
                                 "The delete request timed out. "
                                 "Please check the history and try again."
@@ -2014,6 +2145,10 @@ elif page == "Analysis History":
 
                         except requests.exceptions.ConnectionError:
 
+                            logger.exception(
+                                "Deletion request could not connect to FastAPI for analysis ID %s",
+                                selected_record["id"]
+                            )
                             st.error(
                                 "Unable to connect to FastAPI. "
                                 "Please check whether the backend is running."
@@ -2021,6 +2156,10 @@ elif page == "Analysis History":
 
                         except requests.exceptions.HTTPError as error:
 
+                            logger.exception(
+                                "Deletion endpoint returned an HTTP error for analysis ID %s",
+                                selected_record["id"]
+                            )
                             st.error(
                                 f"Backend returned an error: {error}"
                             )
@@ -2032,6 +2171,10 @@ elif page == "Analysis History":
 
                         except requests.exceptions.RequestException as error:
 
+                            logger.exception(
+                                "Deletion request failed for analysis ID %s",
+                                selected_record["id"]
+                            )
                             st.error(f"Delete request failed: {error}")
 
 
